@@ -1,0 +1,73 @@
+x-app: &app
+  build:
+    context: ..
+    dockerfile: docker/app/Dockerfile
+    target: runtime
+  environment: &app-env
+    MONGO_URI: mongodb://mongo:27017
+    REDIS_URL: redis://redis:6379/0
+    PROJECT_NAME: ${PROJECT_NAME:-Cohort Insights API}
+    MS_PREFIX: ${MS_PREFIX:-}
+    MONGO_DB: ${MONGO_DB:-cohort}
+    CACHE_TTL: ${CACHE_TTL:-3600}
+    ACTIVE_COUNT_TTL: ${ACTIVE_COUNT_TTL:-60}
+    WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+    WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-0.5}
+    WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-60}
+    STAGE_ATTEMPTS: ${STAGE_ATTEMPTS:-3}
+    FAILURE_PROBABILITY: ${FAILURE_PROBABILITY:-0.1}
+    SIMULATION_TIME_SCALE: ${SIMULATION_TIME_SCALE:-1}
+  depends_on:
+    mongo:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      PARTNER_API_KEY: ${PARTNER_API_KEY:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping: 1}).ok"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  tests:
+    <<: *app
+    profiles: ["test"]
+    build:
+      context: ..
+      dockerfile: docker/app/Dockerfile
+      target: test
+    environment:
+      <<: *app-env
+      RUN_INTEGRATION: "1"
+    command: ["python", "-m", "pytest", "-p", "no:cacheprovider"]
+
+volumes:
+  mongo-data:
